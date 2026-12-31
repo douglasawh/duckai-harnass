@@ -50,6 +50,12 @@ def test_non_loopback_host_rejected() -> None:
         Settings(host="192.168.1.5")
 
 
+def test_browser_profile_directory_can_be_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DUCKAI_BROWSER_PROFILE_DIR", "/tmp/duckai-test-profile")
+    settings = Settings.from_env()
+    assert settings.browser_profile_dir == "/tmp/duckai-test-profile"
+
+
 def test_health_and_models_endpoints() -> None:
     adapter = DuckAIBrowserAdapter(driver=ServerMockDriver())
     app = create_app(settings=Settings(), adapter=adapter)
