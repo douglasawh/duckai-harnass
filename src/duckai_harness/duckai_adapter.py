@@ -200,12 +200,11 @@ class PlaywrightDuckAIDriver:
                 stable_ticks = 0
                 yield current
 
-        if not emitted:
-            raise ProviderError(
-                "Timed out waiting for Duck.ai UI response.",
-                status_code=504,
-                code="upstream_timeout",
-            )
+        raise ProviderError(
+            "Timed out waiting for Duck.ai UI response to finish.",
+            status_code=504,
+            code="upstream_timeout",
+        )
 
     async def aclose(self) -> None:
         if self._context is not None:
