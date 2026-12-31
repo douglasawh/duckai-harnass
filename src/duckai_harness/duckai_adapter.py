@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from pathlib import Path
 import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Protocol
@@ -67,11 +68,17 @@ class BrowserDriver(Protocol):
 class PlaywrightDuckAIDriver:
     """Real Playwright browser driver targeting https://duck.ai/."""
 
-    def __init__(self, *, headless: bool = True, url: str = DUCKAI_URL) -> None:
+    def __init__(
+        self,
+        *,
+        headless: bool = True,
+        profile_dir: str | Path | None = None,
+        url: str = DUCKAI_URL,
+    ) -> None:
         self._headless = headless
+        self._profile_dir = Path(profile_dir or "~/.duckai-harness/browser-profile").expanduser()
         self._url = url
         self._playwright: Any = None
-        self._browser: Any = None
         self._context: Any = None
         self._page: Any = None
         self._last_http_status: int | None = None
@@ -91,9 +98,14 @@ class PlaywrightDuckAIDriver:
             ) from exc
 
         self._playwright = await async_playwright().start()
-        self._browser = await self._playwright.chromium.launch(headless=self._headless)
-        self._context = await self._browser.new_context()
-        self._page = await self._context.new_page()
+        self._profile_dir.mkdir(parents=True, exist_ok=True)
+        # A persistent context keeps Duck.ai cookies and local storage across restarts.
+        # The user can launch once with headless=False to complete any interactive login.
+        self._context = await self._playwright.chromium.launch_persistent_context(
+            user_data_dir=str(self._profile_dir),
+            headless=self._headless,
+        )
+        self._page = self._context.pages[0] if self._context.pages else await self._context.new_page()
 
         def _on_response(response: Any) -> None:
             status = getattr(response, "status", None)
@@ -199,9 +211,6 @@ class PlaywrightDuckAIDriver:
         if self._context is not None:
             await self._context.close()
             self._context = None
-        if self._browser is not None:
-            await self._browser.close()
-            self._browser = None
         if self._playwright is not None:
             await self._playwright.stop()
             self._playwright = None
@@ -222,6 +231,7 @@ class DuckAIBrowserAdapter:
         default_model: str = "gpt-4o-mini",
         request_timeout_s: float = 60.0,
         headless: bool = True,
+        browser_profile_dir: str = "~/.duckai-harness/browser-profile",
         driver_factory: Callable[[], BrowserDriver] | None = None,
     ) -> None:
         if driver is not None:
@@ -229,7 +239,9 @@ class DuckAIBrowserAdapter:
         elif driver_factory is not None:
             self._driver = driver_factory()
         else:
-            self._driver = PlaywrightDuckAIDriver(headless=headless)
+            self._driver = PlaywrightDuckAIDriver(
+                headless=headless, profile_dir=browser_profile_dir
+            )
         self._rate_limiter = rate_limiter or SingleFlightRateLimiter(min_interval_s=3.0)
         self._circuit_breaker = circuit_breaker or CircuitBreaker(cooldown_s=300.0)
         self._default_model = default_model
