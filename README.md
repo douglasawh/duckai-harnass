@@ -12,6 +12,7 @@ I am not at all wedded to this being loopback-only. PRs very much welcome.
 - **Polite minimum spacing**: Configurable cooldown between consecutive requests (`DUCKAI_MIN_REQUEST_INTERVAL_S=3.0`).
 - **Fail-fast circuit breaker**: Immediately halts traffic for a cooldown window on HTTP `418`, HTTP `429`, or Duck.ai UI usage-limit banners.
 - **Privacy & logging hygiene**: Never logs prompt bodies, cookies, tokens, or API keys.
+- **Persistent browser session**: Duck.ai cookies and local storage live in `~/.duckai-harness/browser-profile` by default, so a one-time interactive login can survive restarts. Protect this directory like a password; do not commit or share it. Override with `DUCKAI_BROWSER_PROFILE_DIR`.
 - **Honest feature boundaries**: Returns HTTP `400` (`unsupported_feature`) when `tools`/`functions` are sent to the Duck.ai UI adapter, rather than silently dropping tool schemas or faking structured outputs.
 - **CI policy check**: `scripts/policy_check.py` enforces zero prohibited automation-framework references (per Perforce policy), zero committed `.env` files, and zero leaked secrets.
 
@@ -73,6 +74,7 @@ pytest
 # Option A: Duck.ai UI adapter (requires optional Playwright + Chromium)
 pip install -e ".[playwright]"
 playwright install chromium
+# Optional: set DUCKAI_HEADLESS=false for the first run if you need to sign in.
 duckai-harness --host 127.0.0.1 --port 8080 --provider duckai
 
 # Option B: OpenAI-compatible fallback adapter (e.g., local Ollama)
