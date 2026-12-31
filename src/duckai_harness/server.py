@@ -40,6 +40,7 @@ def build_default_adapter(settings: Settings) -> ProviderAdapter:
         default_model=settings.default_model,
         request_timeout_s=settings.request_timeout_s,
         headless=settings.headless,
+        browser_profile_dir=settings.browser_profile_dir,
     )
 
 
