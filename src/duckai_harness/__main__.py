@@ -44,6 +44,7 @@ def main() -> None:
         circuit_breaker_cooldown_s=env.circuit_breaker_cooldown_s,
         request_timeout_s=env.request_timeout_s,
         headless=env.headless,
+        browser_profile_dir=env.browser_profile_dir,
         default_model=env.default_model,
         fallback_base_url=env.fallback_base_url,
         fallback_api_key=env.fallback_api_key,
