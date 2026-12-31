@@ -30,6 +30,7 @@ class Settings:
     circuit_breaker_cooldown_s: float = 300.0
     request_timeout_s: float = 60.0
     headless: bool = True
+    browser_profile_dir: str = "~/.duckai-harness/browser-profile"
     default_model: str = "gpt-4o-mini"
     fallback_base_url: str = "http://127.0.0.1:11434/v1"
     fallback_api_key: str = ""
@@ -62,6 +63,9 @@ class Settings:
             request_timeout_s=float(os.getenv("DUCKAI_REQUEST_TIMEOUT_S", "60.0")),
             headless=os.getenv("DUCKAI_HEADLESS", "true").strip().lower()
             not in {"0", "false", "no"},
+            browser_profile_dir=os.getenv(
+                "DUCKAI_BROWSER_PROFILE_DIR", "~/.duckai-harness/browser-profile"
+            ).strip(),
             default_model=os.getenv("DUCKAI_DEFAULT_MODEL", "gpt-4o-mini").strip(),
             fallback_base_url=os.getenv(
                 "DUCKAI_FALLBACK_BASE_URL", "http://127.0.0.1:11434/v1"
