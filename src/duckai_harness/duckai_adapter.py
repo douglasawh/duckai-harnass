@@ -14,8 +14,8 @@ import asyncio
 import logging
 import time
 import uuid
-from pathlib import Path
 from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 from typing import Any, Protocol
 
 from duckai_harness.adapter import (
@@ -105,7 +105,9 @@ class PlaywrightDuckAIDriver:
             user_data_dir=str(self._profile_dir),
             headless=self._headless,
         )
-        self._page = self._context.pages[0] if self._context.pages else await self._context.new_page()
+        self._page = (
+            self._context.pages[0] if self._context.pages else await self._context.new_page()
+        )
 
         def _on_response(response: Any) -> None:
             status = getattr(response, "status", None)
