@@ -249,6 +249,13 @@ def test_redaction_and_doctor_self_check(capsys: pytest.CaptureFixture[str]) -> 
     fake_key = "sk-" + "A1B2C3D4E5F6G7H8I9J0"
     assert fake_key not in redact_sensitive(f"key={fake_key}")
 
+    fake_proj_key = "sk-proj-" + "AbCdEf_123456-xyz"
+    assert fake_proj_key not in redact_sensitive(f"key={fake_proj_key}")
+
+    fake_cookie = "Cookie: session=super_private_cookie_value"
+    assert "super_private_cookie_value" not in redact_sensitive(fake_cookie)
+    assert "[REDACTED]" in redact_sensitive(fake_cookie)
+
     rc = run_doctor(Settings(provider="fallback"))
     assert rc == 0
     out = capsys.readouterr().out

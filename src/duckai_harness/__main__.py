@@ -20,7 +20,8 @@ from duckai_harness.server import create_app
 _SECRET_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?i)(authorization:\s*bearer\s+)[^\s,;]+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[REDACTED]"),
-    (re.compile(r"\bsk-[A-Za-z0-9]{12,}\b"), "[REDACTED_KEY]"),
+    (re.compile(r"(?i)((?:set-)?cookie:\s*)[^\r\n]+"), r"\1[REDACTED]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"), "[REDACTED_KEY]"),
 )
 
 
