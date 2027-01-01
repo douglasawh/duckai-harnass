@@ -1,8 +1,10 @@
-"""Tests for SingleFlightRateLimiter and CircuitBreaker."""
+"""Tests for SingleFlightRateLimiter, CircuitBreaker, and Retry-After parsing."""
 
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 
 import pytest
 
@@ -10,6 +12,7 @@ from duckai_harness.rate_limiter import (
     CircuitBreaker,
     CircuitOpenError,
     SingleFlightRateLimiter,
+    parse_retry_after,
 )
 
 
@@ -22,6 +25,19 @@ class FakeClock:
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
+
+
+def test_parse_retry_after_handles_seconds_dates_and_invalid() -> None:
+    assert parse_retry_after("42", default_s=300.0) == pytest.approx(42.0)
+    assert parse_retry_after("0", default_s=300.0) == 0.0
+    assert parse_retry_after("-5", default_s=300.0) == 0.0
+    assert parse_retry_after("", default_s=120.0) == 120.0
+    assert parse_retry_after(None, default_s=120.0) == 120.0
+    assert parse_retry_after("not-a-date", default_s=90.0) == 90.0
+
+    future = datetime.now(UTC) + timedelta(seconds=60)
+    parsed = parse_retry_after(format_datetime(future, usegmt=True), default_s=300.0)
+    assert 40.0 <= parsed <= 65.0
 
 
 def test_circuit_breaker_trips_and_recovers_after_cooldown() -> None:
@@ -57,7 +73,7 @@ def test_circuit_breaker_manual_reset() -> None:
     assert not breaker.state().is_open
 
 
-def test_single_flight_rate_limiter_enforces_spacing() -> None:
+def test_single_flight_rate_limiter_enforces_spacing_with_jitter() -> None:
     clock = FakeClock()
     sleeps: list[float] = []
 
@@ -65,16 +81,54 @@ def test_single_flight_rate_limiter_enforces_spacing() -> None:
         sleeps.append(duration)
         clock.advance(duration)
 
-    limiter = SingleFlightRateLimiter(min_interval_s=3.0, clock=clock, sleep=fake_sleep)
+    limiter = SingleFlightRateLimiter(
+        min_interval_s=3.0,
+        jitter_s=1.0,
+        clock=clock,
+        sleep=fake_sleep,
+        jitter_fn=lambda max_j: max_j * 0.5,
+    )
 
     async def run() -> None:
         async with limiter.acquire():
+            assert limiter.is_busy
             clock.advance(0.5)
+        assert not limiter.is_busy
         async with limiter.acquire():
             clock.advance(0.5)
 
     asyncio.run(run())
-    assert sleeps == pytest.approx([3.0])
+    assert sleeps == pytest.approx([3.5])
+
+
+def test_single_flight_rate_limiter_releases_lock_on_exception_and_cancel() -> None:
+    limiter = SingleFlightRateLimiter(min_interval_s=0.0)
+
+    async def fail() -> None:
+        async with limiter.acquire():
+            raise RuntimeError("boom")
+
+    async def cancel_target() -> None:
+        async with limiter.acquire():
+            await asyncio.sleep(10.0)
+
+    async def run() -> None:
+        with pytest.raises(RuntimeError, match="boom"):
+            await fail()
+        assert not limiter.is_busy
+
+        task = asyncio.create_task(cancel_target())
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not limiter.is_busy
+
+        # Lock must be immediately acquirable afterwards.
+        async with limiter.acquire():
+            assert limiter.is_busy
+
+    asyncio.run(run())
 
 
 def test_single_flight_rate_limiter_serializes_concurrent_calls() -> None:

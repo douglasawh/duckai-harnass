@@ -30,6 +30,8 @@ from duckai_harness.fallback_adapter import OpenAICompatFallbackAdapter
 from duckai_harness.rate_limiter import CircuitBreaker, SingleFlightRateLimiter
 from duckai_harness.server import create_app
 
+LOCAL_BASE_URL = "http://127.0.0.1"
+
 
 class DemoDuckAIDriver:
     """In-memory stand-in for PlaywrightDuckAIDriver for classroom demos."""
@@ -76,15 +78,18 @@ def demo_streaming() -> None:
         circuit_breaker=CircuitBreaker(cooldown_s=60.0),
     )
     app = create_app(settings=Settings(provider="duckai"), adapter=adapter)
-    with TestClient(app) as client, client.stream(
-        "POST",
-        "/v1/chat/completions",
-        json={
-            "model": "gpt-4o-mini",
-            "stream": True,
-            "messages": [{"role": "user", "content": "Explain single-flight rate limiting."}],
-        },
-    ) as resp:
+    with (
+        TestClient(app, base_url=LOCAL_BASE_URL) as client,
+        client.stream(
+            "POST",
+            "/v1/chat/completions",
+            json={
+                "model": "gpt-4o-mini",
+                "stream": True,
+                "messages": [{"role": "user", "content": "Explain single-flight rate limiting."}],
+            },
+        ) as resp,
+    ):
         print(f"HTTP {resp.status_code}")
         print("Output: ", end="")
         for line in resp.iter_lines():
@@ -110,7 +115,7 @@ def demo_circuit_breaker() -> None:
         circuit_breaker=CircuitBreaker(cooldown_s=120.0),
     )
     app = create_app(settings=Settings(provider="duckai"), adapter=adapter)
-    with TestClient(app) as client:
+    with TestClient(app, base_url=LOCAL_BASE_URL) as client:
         first = client.post(
             "/v1/chat/completions",
             json={"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Hello"}]},
@@ -144,7 +149,7 @@ def demo_tool_calling_comparison() -> None:
         settings=Settings(provider="duckai"),
         adapter=DuckAIBrowserAdapter(driver=DemoDuckAIDriver()),
     )
-    with TestClient(duck_app) as client:
+    with TestClient(duck_app, base_url=LOCAL_BASE_URL) as client:
         duck_resp = client.post("/v1/chat/completions", json=tool_payload)
         print(
             f"Duck.ai UI adapter -> HTTP {duck_resp.status_code} "
@@ -192,7 +197,7 @@ def demo_tool_calling_comparison() -> None:
         settings=Settings(provider="fallback"),
         adapter=fallback_adapter,
     )
-    with TestClient(fallback_app) as client:
+    with TestClient(fallback_app, base_url=LOCAL_BASE_URL) as client:
         fb_resp = client.post("/v1/chat/completions", json=tool_payload)
         tool_call = fb_resp.json()["choices"][0]["message"]["tool_calls"][0]
         print(

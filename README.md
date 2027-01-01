@@ -1,78 +1,33 @@
 # duckai-harness
 
-Currently, an educational, loopback-only (`127.0.0.1`) OpenAI-compatible API harness for [Duck.ai](https://duck.ai/), built for teaching AI engineering. It demonstrates how to wrap a consumer web UI responsibly behind a clean `ProviderAdapter` contract while comparing it side-by-side against a native OpenAI-compatible API provider (Ollama, OpenRouter, Groq, or LiteLLM).
+Educational, loopback-only (`127.0.0.1`) OpenAI-compatible API harness for [Duck.ai](https://duck.ai/), built for teaching AI engineering. It wraps a consumer web UI responsibly behind a clean `ProviderAdapter` contract while comparing it side-by-side against a native OpenAI-compatible API provider (Ollama, OpenRouter, Groq, or LiteLLM).
 
-I am not at all wedded to this being loopback-only. PRs very much welcome.
-
-## Compliance & Design Principles
-
-- **Loopback-only binding**: `config.py` rejects non-loopback hosts (`127.0.0.1`, `localhost`, `::1` only).
-- **Zero limit bypass**: No proxy rotation, no IP evasion, no retry storms, no headless stealth patches.
-- **Single-flight execution**: `asyncio.Semaphore(1)` ensures at most one browser interaction runs at a time.
-- **Polite minimum spacing**: Configurable cooldown between consecutive requests (`DUCKAI_MIN_REQUEST_INTERVAL_S=3.0`).
-- **Fail-fast circuit breaker**: Immediately halts traffic for a cooldown window on HTTP `418`, HTTP `429`, or Duck.ai UI usage-limit banners.
-- **Privacy & logging hygiene**: Never logs prompt bodies, cookies, tokens, or API keys.
-- **Honest feature boundaries**: Returns HTTP `400` (`unsupported_feature`) when `tools`/`functions` are sent to the Duck.ai UI adapter, rather than silently dropping tool schemas or faking structured outputs.
-- **CI policy check**: `scripts/policy_check.py` enforces zero prohibited automation-framework references (per Perforce policy), zero committed `.env` files, and zero leaked secrets.
-
-## Architecture
-
-```mermaid
-flowchart LR
-    Client["OpenAI SDK / curl / Student App"] -->|"POST /v1/chat/completions<br/>GET /v1/models, /health"| Server["FastAPI Loopback Server<br/>(127.0.0.1:8080)"]
-    Server --> Protocol["ProviderAdapter Protocol"]
-    Protocol --> Duck["DuckAIBrowserAdapter"]
-    Protocol --> Fallback["OpenAICompatFallbackAdapter"]
-
-    subgraph Safe["Responsible UI Harness"]
-        Duck --> Limiter["SingleFlightRateLimiter<br/>Semaphore(1) + Polite Spacing"]
-        Limiter --> Breaker["CircuitBreaker<br/>Fail-fast on 418 / 429 / UI Banner"]
-        Breaker --> Selectors["duckai_selectors.py<br/>Isolated DOM Selectors"]
-        Selectors --> Playwright["Playwright Browser -> duck.ai"]
-    end
-
-    Fallback --> Upstream["Ollama / OpenRouter / Groq / LiteLLM"]
-```
-
-## Why This Repo Exists (Teaching Notes)
-
-### 1. Why "no limit bypass" is the right engineering green light
-When evaluating consumer web UI bridges for classroom or internal demos, teams often stumble over evasion tactics (rotating proxies, retrying aggressively on `429`, spoofing fingerprints). Removing every bypass mechanism makes the contract transparent and safe to study: if Duck.ai asks you to slow down or stop (`418`, `429`, or a usage-limit banner), this harness **stops immediately** and protects the host IP and classroom network.
-
-### 2. Why consumer-UI harnesses lack native tool calling & exact token counts
-- **Tool / function calling**: Official LLM APIs accept JSON schemas (`tools`, `tool_choice`) and constrain decoding so the model emits structured `tool_calls`. A consumer chat UI only exposes a text box and rendered markdown. Pretending to support `tools` leads to brittle regex parsing and silent bugs. `DuckAIBrowserAdapter` fails loudly with HTTP `400` and `code: "unsupported_feature"`.
-- **Token counts (`len // 4`)**: The web UI does not return tokenizer metadata. `transcript.py` estimates prompt and completion tokens with `max(1, len(text) // 4)` and sets `usage.estimated = true` so students see the difference between **estimated** and **provider-reported** usage.
-
-### 3. How the circuit breaker protects the host IP
-Without a circuit breaker, a misbehaving student script in a `while True` loop will hammer the upstream service after hitting a rate limit, escalating a temporary throttle into an IP ban for the whole lab. With `CircuitBreaker`:
-1. The first `418`, `429`, or limit banner trips the breaker (`is_open = True`).
-2. All subsequent requests fail fast locally with HTTP `429` and a `Retry-After` header — **zero** additional traffic touches Duck.ai until the cooldown expires.
-3. Operators can inspect live breaker state via `GET /health` without seeing any prompt data.
-
-## Quickstart
+## 5-Minute Quickstart
 
 ```bash
-# 1. Create a virtual environment and install with dev dependencies
+# 1. Install with dev dependencies
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-# 2. Run the offline classroom demo (no browser required)
-python3 scripts/demo_harness.py
-
-# 3. Run all checks (policy, lint, compile, tests)
+# 2. Run offline diagnostics, policy/lint checks, and tests
+duckai-harness --doctor
 python3 scripts/policy_check.py
 ruff check src tests scripts
-python3 -m compileall -q src tests scripts
+ruff format --check src tests scripts
 pytest
+
+# 3. Run the offline classroom demo (no browser required)
+python3 scripts/demo_harness.py
 ```
 
-### Running the server locally
+### Start the server locally
 
 ```bash
 # Option A: Duck.ai UI adapter (requires optional Playwright + Chromium)
 pip install -e ".[playwright]"
 playwright install chromium
+# Set DUCKAI_HEADLESS=false on the first run if you need to complete an interactive login.
 duckai-harness --host 127.0.0.1 --port 8080 --provider duckai
 
 # Option B: OpenAI-compatible fallback adapter (e.g., local Ollama)
@@ -81,26 +36,57 @@ DUCKAI_FALLBACK_MODEL=llama3.2 \
 duckai-harness --host 127.0.0.1 --port 8080 --provider fallback
 ```
 
-### Testing with `curl`
+### Connect with OpenAI Python SDK or LiteLLM
 
-```bash
-curl http://127.0.0.1:8080/health
-curl http://127.0.0.1:8080/v1/models
-curl http://127.0.0.1:8080/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "gpt-4o-mini",
-    "messages": [{"role": "user", "content": "What is a circuit breaker?"}]
-  }'
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://127.0.0.1:8080/v1",
+    api_key="not-needed-unless-DUCKAI_API_KEY-is-set",
+)
+resp = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "What is a circuit breaker?"}],
+)
+print(resp.choices[0].message.content)
 ```
 
-## Classroom Discussion Prompts
+For LiteLLM, point `api_base` at `http://127.0.0.1:8080/v1` with `model="openai/gpt-4o-mini"`.
 
-1. **API Contract Honesty**: When wrapping an imperfect upstream service, why is returning HTTP `400 unsupported_feature` better than silently ignoring `tools`?
-2. **Failure Modes in Shared Labs**: What happens if 25 students share one NAT IP and a single script omits a circuit breaker or retries on HTTP `429`?
-3. **Observability vs. Privacy**: How do you debug latency and error rates in `/health` and logs without ever recording prompt bodies, cookies, or tokens?
-4. **Adapter Decoupling**: Look at `server.py`. What changes in the FastAPI layer when you swap `DuckAIBrowserAdapter` for `OpenAICompatFallbackAdapter`?
-5. **Estimated vs. Exact Usage**: How would `len // 4` break down on CJK text, minified JSON, or code compared to a real BPE tokenizer?
+## Compliance, Rate Limits & Security
+
+- **Zero limit bypass**: No proxy rotation, no IP evasion, no fingerprint spoofing, and no retry storms on rate limits.
+- **Single-flight execution**: `asyncio.Semaphore(1)` ensures at most one browser request runs at a time, with safe lock release on exceptions and cancellations.
+- **Polite spacing + optional jitter**: Configurable cooldown between consecutive requests (`DUCKAI_MIN_REQUEST_INTERVAL_S=3.0`, `DUCKAI_REQUEST_JITTER_S=0.0`).
+- **Fail-fast circuit breaker**: Trips immediately on HTTP `418`, HTTP `429`, or Duck.ai UI usage-limit banners. Honors upstream `Retry-After` headers (seconds or HTTP-date) and returns OpenAI-formatted HTTP `429` with `Retry-After` until cooldown expires.
+- **Loopback-only & DNS-rebinding protection**: Rejects non-loopback bind hosts (`127.0.0.1`, `localhost`, `::1` only) and rejects non-loopback `Host` headers (`403 invalid_host_header`) or cross-origin state-changing `Origin` headers (`403 invalid_origin`).
+- **Optional local auth & payload limits**: Set `DUCKAI_API_KEY` to require `Authorization: Bearer <token>` on `/v1/*` routes. Requests larger than `DUCKAI_MAX_REQUEST_BYTES` (default `1 MiB`) return HTTP `413`.
+- **Profile & log hygiene**: Creates `~/.duckai-harness/browser-profile` with `0700` permissions on POSIX, detects and cleans stale Chromium lockfiles belonging to dead local PIDs, and redacts bearer tokens and `sk-...` keys from logs. Never commit or share the profile directory.
+- **Honest feature boundaries**: Returns HTTP `400` (`unsupported_feature`) when `tools`/`functions` are sent to the Duck.ai UI adapter instead of silently dropping schemas.
+- **CI policy check**: `scripts/policy_check.py` enforces zero prohibited automation-framework references, zero committed `.env` files, and zero leaked secrets.
+
+## Endpoints & Diagnostics
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /v1/chat/completions` | OpenAI-compatible chat completions (non-streaming and SSE streaming) |
+| `GET /v1/models` | List models supported by the active provider adapter |
+| `GET /health` | Non-sensitive status diagnostics (circuit breaker, `session_ready`, `in_flight`, `auth_enabled`) |
+| `GET /healthz` | Lightweight liveness probe (`200 {"status": "ok"}`) |
+| `GET /readyz` | Readiness probe (`200` when ready, `503` + `Retry-After` while circuit breaker is open) |
+
+Copy `.env.example` to `.env` for a full list of configurable environment variables.
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `playwright_not_installed` (`503`) | Run `pip install -e ".[playwright]" && playwright install chromium` |
+| `selector_not_found` (`502`) | Duck.ai's DOM changed; update selectors in `src/duckai_harness/duckai_selectors.py` |
+| `418` / `429` or `503` on `/readyz` | Circuit breaker is cooling down to respect upstream limits; wait for `Retry-After` |
+| `403 invalid_host_header` | Connect via `http://127.0.0.1:8080`, `http://localhost:8080`, or `http://[::1]:8080` |
+| `browser_disconnected` (`503`) | Run `duckai-harness --doctor` to inspect stale lockfiles and profile permissions |
 
 ## License
 
