@@ -20,7 +20,7 @@ from duckai_harness.models import (
     ChatCompletionResponse,
     ModelCard,
 )
-from duckai_harness.rate_limiter import TRIGGER_STATUS_CODES
+from duckai_harness.rate_limiter import TRIGGER_STATUS_CODES, parse_retry_after
 
 logger = logging.getLogger(__name__)
 
@@ -62,21 +62,45 @@ class OpenAICompatFallbackAdapter:
         if response.status_code < 400:
             return
         if response.status_code in TRIGGER_STATUS_CODES:
+            retry_after_s = parse_retry_after(
+                response.headers.get("Retry-After"),
+                default_s=60.0,
+            )
             raise RateLimitError(
                 f"Fallback upstream returned HTTP {response.status_code}.",
                 status_code=response.status_code,
+                retry_after_s=retry_after_s,
             )
         raise ProviderError(
             f"Fallback upstream returned HTTP {response.status_code}.",
             status_code=response.status_code,
             error_type="upstream_error",
+            code="upstream_http_error",
+        )
+
+    def _translate_httpx_error(self, exc: httpx.HTTPError) -> ProviderError:
+        if isinstance(exc, httpx.TimeoutException):
+            return ProviderError(
+                "Timed out waiting for fallback upstream response.",
+                status_code=504,
+                error_type="upstream_error",
+                code="upstream_timeout",
+            )
+        return ProviderError(
+            "Unable to reach fallback upstream endpoint.",
+            status_code=502,
+            error_type="upstream_error",
+            code="upstream_network_error",
         )
 
     async def list_models(self) -> list[ModelCard]:
-        response = await self._client.get(
-            f"{self._base_url}/models",
-            headers=self._headers(),
-        )
+        try:
+            response = await self._client.get(
+                f"{self._base_url}/models",
+                headers=self._headers(),
+            )
+        except httpx.HTTPError as exc:
+            raise self._translate_httpx_error(exc) from exc
         self._raise_for_upstream(response)
         body = response.json()
         items = body.get("data", []) if isinstance(body, dict) else []
@@ -90,11 +114,14 @@ class OpenAICompatFallbackAdapter:
 
     async def complete(self, request: ChatCompletionRequest) -> ChatCompletionResponse:
         payload = self._payload(request, stream=False)
-        response = await self._client.post(
-            f"{self._base_url}/chat/completions",
-            headers=self._headers(),
-            json=payload,
-        )
+        try:
+            response = await self._client.post(
+                f"{self._base_url}/chat/completions",
+                headers=self._headers(),
+                json=payload,
+            )
+        except httpx.HTTPError as exc:
+            raise self._translate_httpx_error(exc) from exc
         self._raise_for_upstream(response)
         data = response.json()
         logger.info(
@@ -108,26 +135,30 @@ class OpenAICompatFallbackAdapter:
 
     async def stream(self, request: ChatCompletionRequest) -> AsyncIterator[dict[str, Any]]:
         payload = self._payload(request, stream=True)
-        async with self._client.stream(
-            "POST",
-            f"{self._base_url}/chat/completions",
-            headers=self._headers(),
-            json=payload,
-        ) as response:
-            self._raise_for_upstream(response)
-            async for line in response.aiter_lines():
-                stripped = line.strip()
-                if not stripped or not stripped.startswith("data:"):
-                    continue
-                data_part = stripped[len("data:") :].strip()
-                if data_part == "[DONE]":
-                    return
-                yield json.loads(data_part)
+        try:
+            async with self._client.stream(
+                "POST",
+                f"{self._base_url}/chat/completions",
+                headers=self._headers(),
+                json=payload,
+            ) as response:
+                self._raise_for_upstream(response)
+                async for line in response.aiter_lines():
+                    stripped = line.strip()
+                    if not stripped or not stripped.startswith("data:"):
+                        continue
+                    data_part = stripped[len("data:") :].strip()
+                    if data_part == "[DONE]":
+                        return
+                    yield json.loads(data_part)
+        except httpx.HTTPError as exc:
+            raise self._translate_httpx_error(exc) from exc
 
     def health_metadata(self) -> dict[str, Any]:
         return {
             "provider": self.name,
             "base_url": self._base_url,
+            "session_ready": True,
             "native_tool_calling": True,
             "usage_tokens_estimated": False,
         }

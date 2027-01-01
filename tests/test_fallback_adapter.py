@@ -8,7 +8,7 @@ import json
 import httpx
 import pytest
 
-from duckai_harness.adapter import RateLimitError
+from duckai_harness.adapter import ProviderError, RateLimitError
 from duckai_harness.fallback_adapter import OpenAICompatFallbackAdapter
 from duckai_harness.models import ChatCompletionRequest, ChatMessage
 
@@ -103,9 +103,13 @@ def test_fallback_stream_parses_sse_chunks() -> None:
     assert chunks[1]["choices"][0]["delta"]["content"] == "there"
 
 
-def test_fallback_raises_rate_limit_error_on_429() -> None:
+def test_fallback_raises_rate_limit_error_on_429_with_retry_after() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(429, json={"error": {"message": "slow down"}})
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "45"},
+            json={"error": {"message": "slow down"}},
+        )
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     adapter = OpenAICompatFallbackAdapter(client=client)
@@ -117,6 +121,36 @@ def test_fallback_raises_rate_limit_error_on_429() -> None:
     with pytest.raises(RateLimitError) as exc_info:
         asyncio.run(adapter.complete(req))
     assert exc_info.value.status_code == 429
+    assert exc_info.value.retry_after_s == pytest.approx(45.0)
+
+
+def test_fallback_classifies_timeout_and_network_errors() -> None:
+    def timeout_handler(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out")
+
+    def net_handler(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused")
+
+    req = ChatCompletionRequest(
+        model="llama3.2",
+        messages=[ChatMessage(role="user", content="Hi")],
+    )
+
+    timeout_adapter = OpenAICompatFallbackAdapter(
+        client=httpx.AsyncClient(transport=httpx.MockTransport(timeout_handler))
+    )
+    with pytest.raises(ProviderError) as timeout_exc:
+        asyncio.run(timeout_adapter.complete(req))
+    assert timeout_exc.value.status_code == 504
+    assert timeout_exc.value.code == "upstream_timeout"
+
+    net_adapter = OpenAICompatFallbackAdapter(
+        client=httpx.AsyncClient(transport=httpx.MockTransport(net_handler))
+    )
+    with pytest.raises(ProviderError) as net_exc:
+        asyncio.run(net_adapter.complete(req))
+    assert net_exc.value.status_code == 502
+    assert net_exc.value.code == "upstream_network_error"
 
 
 def test_fallback_list_models() -> None:
