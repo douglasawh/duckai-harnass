@@ -1,5 +1,7 @@
 # duckai-harness
 
+**Pull requests are welcome!** Bug fixes, new tests, and clearer setup instructions are especially helpful. Please use mock responses in tests and keep credentials and session cookies private.
+
 Educational, loopback-only (`127.0.0.1`) OpenAI-compatible API harness for [Duck.ai](https://duck.ai/), built for teaching AI engineering. It wraps a consumer web UI responsibly behind a clean `ProviderAdapter` contract while comparing it side-by-side against a native OpenAI-compatible API provider (Ollama, OpenRouter, Groq, or LiteLLM).
 
 ## 5-Minute Quickstart
